@@ -1,7 +1,7 @@
 // Vista sin 3D del perchero (Hustler's Ambition).
 // Se usa cuando el navegador no tiene WebGL 2, cuando el celular pierde el 3D por falta de memoria,
 // o con ?sin3d. Mismas prendas, fotos, categorías, tallas, carrito y compra por mensaje.
-import {CATALOGO, LINEA, ESPALDA_FOTO} from './datos.js';
+import {CATALOGO, LINEA} from './datos.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -44,10 +44,9 @@ export async function start() {
 	// ---------- vista de una prenda
 	const view = document.createElement('div');
 	view.className = 'view2d';
-	view.innerHTML = `<img alt=""><div class="flip2d"><button type="button" data-s="frente" aria-pressed="true">Frente</button><button type="button" data-s="espalda" aria-pressed="false">Espalda</button></div><p class="note2d"></p>`;
+	view.innerHTML = `<img alt=""><div class="flip2d"><button type="button" data-s="frente" aria-pressed="true">Frente</button><button type="button" data-s="espalda" aria-pressed="false">Espalda</button></div>`;
 	document.body.appendChild(view);
 	const vImg = view.querySelector('img');
-	const vNote = view.querySelector('.note2d');
 	const flips = [...view.querySelectorAll('.flip2d button')];
 	const panel = $('panel');
 	const backBtn = $('backBtn');
@@ -56,7 +55,6 @@ export async function start() {
 	const side = (s) => {
 		flips.forEach((f) => f.setAttribute('aria-pressed', String(f.dataset.s === s)));
 		vImg.src = `prendas/${cur.slug}-${s}.webp`;
-		vNote.textContent = s === 'espalda' && !ESPALDA_FOTO.has(cur.slug) ? 'Espalda ilustrativa · sin foto todavía' : '';
 	};
 	flips.forEach((f) => f.addEventListener('click', () => side(f.dataset.s)));
 	function open(it) {

@@ -89,9 +89,8 @@
   .zoombtn .minus { display: none; }
   .zoombtn.in .plus { display: none; }
   .zoombtn.in .minus { display: inline; }
-  .zhint, .backnote { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--mute); white-space: nowrap; pointer-events: none; opacity: 0; text-shadow: 0 1px 10px rgba(0,0,0,.8); }
+  .zhint { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--mute); white-space: nowrap; pointer-events: none; opacity: 0; text-shadow: 0 1px 10px rgba(0,0,0,.8); }
   .zhint { top: 140px; }
-  .backnote { top: 162px; color: #c9c9ce; background: rgba(12,12,13,.55); border: 1px solid var(--line); padding: 6px 12px; border-radius: 999px; }
   /* viñeta: el centro del estudio más claro que las orillas (como en foto) */
   .vignette { position: fixed; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse 75% 70% at 50% 46%, transparent 55%, rgba(0,0,0,.42) 100%); }
 
@@ -153,7 +152,6 @@
     .backbtn { top: 112px; }
     .zoombtn { top: 112px; }
     .zhint { top: 166px; }
-    .backnote { top: 188px; }
     .hint { width: calc(100% - 32px); white-space: normal; text-align: center; line-height: 1.7; letter-spacing: .16em; bottom: calc(30px + env(safe-area-inset-bottom)); }
   }
   @media (min-aspect-ratio: 1/1) {
@@ -176,7 +174,6 @@
   .flip2d { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; }
   .flip2d button { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; padding: 8px 14px; border-radius: 999px; color: var(--mute); }
   .flip2d button[aria-pressed="true"] { background: var(--ink); color: #0a0a0a; }
-  .note2d { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--mute); min-height: 1em; }
   .open2d .view2d { display: flex; }
   .open2d .panel { opacity: 1 !important; pointer-events: auto; transform: none; }
   .open2d .backbtn { opacity: 1; pointer-events: auto; }
@@ -224,7 +221,6 @@
 <button class="backbtn" id="backBtn" type="button">← Perchero</button>
 <button class="zoombtn" id="zoomBtn" type="button" aria-label="Acercar la prenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/><path class="plus" d="M10.5 7.8v5.4M7.8 10.5h5.4"/><path class="minus" d="M7.8 10.5h5.4"/></svg></button>
 <div class="zhint" id="zhint"></div>
-<div class="backnote" id="backNote">Espalda ilustrativa · sin foto todavía</div>
 
 <aside class="panel" id="panel" aria-live="polite">
   <div class="ptop">

@@ -65,7 +65,7 @@ const ui = {
 	fly: $('fly'), touch: $('touch'), ripple: $('ripple'), outro: $('outro'), intro: $('intro'), loader: $('loader'), bar: $('bar'),
 	sizes: [...$('sizes').children], add: $('addBtn'), items: $('items'), total: $('total'),
 	sound: $('soundBtn'), hideBtn: $('hideBtn'), showBtn: $('showBtn'),
-	zoomBtn: $('zoomBtn'), zhint: $('zhint'), backNote: $('backNote'),
+	zoomBtn: $('zoomBtn'), zhint: $('zhint'),
 	pName: $('pName'), pLine: $('pLine'), pPrice: $('pPrice'), pSizeTxt: $('pSizeTxt'), pKicker: $('pKicker'),
 };
 ui.hint.textContent = FINE ? 'Pasa el mouse por el perchero · clic para verla' : 'Desliza el dedo por el perchero · toca una prenda';
@@ -1521,16 +1521,13 @@ function updateUI(dt) {
 	ui.showBtn.classList.toggle('on', se > 0.5);
 	ui.back.style.opacity = pe.toFixed(3);
 	ui.back.classList.toggle('on', pe > 0.5);
-	// lupa, pista de zoom y aviso de espalda sin foto
+	// lupa y pista de zoom
 	ui.zoomBtn.style.opacity = pe.toFixed(3);
 	ui.zoomBtn.classList.toggle('on', pe > 0.5);
 	ui.zoomBtn.classList.toggle('in', S.zoom > 1.01);
 	ui.zoomBtn.setAttribute('aria-label', S.zoom > 1.01 ? 'Alejar la prenda' : 'Acercar la prenda');
 	const since = S.sel ? S.t - (S.selAt || 0) : 99;
 	ui.zhint.style.opacity = (pe * smooth(0.9, 1.3, since) * (1 - smooth(4.5, 5.2, since)) * (S.zoom > 1.01 ? 0 : 1)).toFixed(3);
-	const showingBack = S.sel && !S.sel.backIsPhoto && Math.cos(S.spin.v) < -0.25;
-	S.backNoteE = damp(S.backNoteE || 0, showingBack ? 1 : 0, 8, dt);
-	ui.backNote.style.opacity = (pe * S.backNoteE).toFixed(3);
 	if (S.sizeNudge) {
 		S.sizeNudge = Math.max(0, S.sizeNudge - dt * 2.5);
 		$('sizes').style.transform = `translateX(${(Math.sin(S.sizeNudge * 30) * 6 * S.sizeNudge).toFixed(1)}px)`;
