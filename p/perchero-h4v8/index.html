@@ -82,6 +82,19 @@
   .backbtn { position: fixed; z-index: 7; top: 86px; left: max(16px, env(safe-area-inset-left)); height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: rgba(12,12,13,.6); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: 0; pointer-events: none; }
   .backbtn.on { pointer-events: auto; }
 
+  /* ---------- zoom y avisos de la vista de producto ---------- */
+  .zoombtn { position: fixed; z-index: 7; top: 86px; left: calc(max(16px, env(safe-area-inset-left)) + 150px); width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 50%; background: rgba(12,12,13,.6); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); display: grid; place-items: center; opacity: 0; pointer-events: none; }
+  .zoombtn.on { pointer-events: auto; }
+  .zoombtn svg { width: 18px; height: 18px; }
+  .zoombtn .minus { display: none; }
+  .zoombtn.in .plus { display: none; }
+  .zoombtn.in .minus { display: inline; }
+  .zhint, .backnote { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--mute); white-space: nowrap; pointer-events: none; opacity: 0; text-shadow: 0 1px 10px rgba(0,0,0,.8); }
+  .zhint { top: 140px; }
+  .backnote { top: 162px; color: #c9c9ce; background: rgba(12,12,13,.55); border: 1px solid var(--line); padding: 6px 12px; border-radius: 999px; }
+  /* viñeta: el centro del estudio más claro que las orillas (como en foto) */
+  .vignette { position: fixed; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse 75% 70% at 50% 46%, transparent 55%, rgba(0,0,0,.42) 100%); }
+
   /* ---------- carrito ---------- */
   .drawer { position: fixed; z-index: 8; top: 0; right: 0; bottom: 0; width: min(380px, 88vw); background: rgba(10,10,11,.92); border-left: 1px solid var(--line); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); padding: calc(22px + env(safe-area-inset-top)) 22px 22px; display: flex; flex-direction: column; transform: translateX(105%); }
   .drawer h2 { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; display: flex; justify-content: space-between; align-items: center; }
@@ -138,6 +151,9 @@
     .note { margin-top: 10px; }
     .drag { display: none; }
     .backbtn { top: 112px; }
+    .zoombtn { top: 112px; }
+    .zhint { top: 166px; }
+    .backnote { top: 188px; }
     .hint { width: calc(100% - 32px); white-space: normal; text-align: center; line-height: 1.7; letter-spacing: .16em; bottom: calc(30px + env(safe-area-inset-bottom)); }
   }
   @media (min-aspect-ratio: 1/1) {
@@ -145,14 +161,48 @@
   }
   @media (prefers-reduced-motion: reduce) { .loader, .loader .bar i { transition: none; } }
 
+  /* ---------- vista sin 3D (respaldo.js) ---------- */
+  .sin3d body { overflow: auto; }
+  .sin3d .vignette { display: none; }
+  .grid2d { position: fixed; inset: 0; overflow: auto; padding: 132px max(16px, 4vw) 90px; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; align-content: start; background: radial-gradient(ellipse at 50% 30%, #17171a, #050505 70%); -webkit-overflow-scrolling: touch; }
+  .card2d { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 10px 14px; border: 1px solid var(--line); border-radius: 18px; background: rgba(245,245,247,.03); text-align: center; }
+  .card2d[hidden] { display: none; }
+  .card2d .ph { width: 100%; aspect-ratio: 1; display: grid; place-items: center; }
+  .card2d img { max-width: 100%; max-height: 100%; filter: drop-shadow(0 12px 18px rgba(0,0,0,.55)); }
+  .card2d b { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+  .card2d .pr { font-size: 12px; font-weight: 700; color: #0a0a0a; background: var(--ink); border-radius: 999px; padding: 2px 9px; }
+  .view2d { position: fixed; z-index: 5; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 130px 16px 40px; background: rgba(5,5,5,.94); }
+  .view2d img { max-width: min(92vw, 620px); max-height: 56vh; object-fit: contain; filter: drop-shadow(0 18px 30px rgba(0,0,0,.6)); }
+  .flip2d { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; }
+  .flip2d button { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; padding: 8px 14px; border-radius: 999px; color: var(--mute); }
+  .flip2d button[aria-pressed="true"] { background: var(--ink); color: #0a0a0a; }
+  .note2d { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--mute); min-height: 1em; }
+  .open2d .view2d { display: flex; }
+  .open2d .panel { opacity: 1 !important; pointer-events: auto; transform: none; }
+  .open2d .backbtn { opacity: 1; pointer-events: auto; }
+  .sin3d .tabs { opacity: 1; }
+  .sin3d .hint, .sin3d .ptools, .sin3d .drag { display: none; }
+  .open2d .tabs, .open2d .hint { display: none; }
+  .sin3d .drawer { transition: transform .35s ease; }
+  @media (max-aspect-ratio: 1/1) {
+    .grid2d { grid-template-columns: repeat(2, 1fr); padding-top: 118px; }
+    .view2d { justify-content: flex-start; padding-top: 160px; }
+    .view2d img { max-height: 34vh; }
+  }
+  @media (min-aspect-ratio: 1/1) {
+    .open2d .panel { transform: translateY(-50%); }
+    .view2d { padding-right: min(420px, 38vw); }
+  }
+
   /* En el render del video no hay transiciones de CSS: todo lo mueve el script cuadro por cuadro */
   .video *, .video *::before, .video *::after { transition: none !important; }
-  .video .credit, .video .ptools, .video .showbtn { display: none; }
+  .video .credit, .video .ptools, .video .showbtn, .video .zoombtn, .video .zhint { display: none; }
 </style>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
 <canvas id="gl" tabindex="0" aria-label="Perchero 3D con las prendas de Hustler's Ambition"></canvas>
+<div class="vignette" aria-hidden="true"></div>
 
 <header class="top">
   <nav class="nav" aria-hidden="true"><span>Nuevo drop</span><span>Colección 96</span></nav>
@@ -172,6 +222,9 @@
 <div class="label" id="label"><b></b><span></span></div>
 
 <button class="backbtn" id="backBtn" type="button">← Perchero</button>
+<button class="zoombtn" id="zoomBtn" type="button" aria-label="Acercar la prenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/><path class="plus" d="M10.5 7.8v5.4M7.8 10.5h5.4"/><path class="minus" d="M7.8 10.5h5.4"/></svg></button>
+<div class="zhint" id="zhint"></div>
+<div class="backnote" id="backNote">Espalda ilustrativa · sin foto todavía</div>
 
 <aside class="panel" id="panel" aria-live="polite">
   <div class="ptop">
@@ -190,7 +243,7 @@
   </div>
   <button class="add" id="addBtn" type="button">Agregar al carrito</button>
   <div class="note">Compra por mensaje en redes</div>
-  <div class="drag">↻ Arrastra para girarla</div>
+  <div class="drag">↻ Arrastra para girarla · doble clic para acercar</div>
 </aside>
 
 <button class="showbtn" id="showBtn" type="button">Ver precio y tallas <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
@@ -223,7 +276,7 @@
   // si algo falla al arrancar, avisar en lugar de quedarse en la pantalla de carga
   addEventListener('error', () => { const l = document.getElementById('loader'); if (l && l.style.display !== 'none' && !l.querySelector('.err')) l.insertAdjacentHTML('beforeend', '<p class="err">Algo falló al cargar. Recarga la página.</p>'); });
 </script>
-<script type="module" src="app.js?v=2026112204"></script>
+<script type="module" src="app.js?v=2026120401"></script>
 <noscript><p class="err">Esta página necesita JavaScript para mostrar el perchero 3D.</p></noscript>
 </body>
 </html>

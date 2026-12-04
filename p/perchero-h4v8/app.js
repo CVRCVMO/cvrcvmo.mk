@@ -1,7 +1,12 @@
-// Perchero 3D · Hustler's Ambition
+// Perchero 3D · Hustler's Ambition · versión PRO (estudio de moda)
 // Una sola escena de three.js: el perchero negro, las prendas colgadas (fotos recortadas
-// con volumen), la vista de producto que gira y el carrito.
+// con volumen), la vista de producto que gira (con zoom) y el carrito.
+// Cambios contra la versión actual: estudio con ciclorama y softboxes (reflejos controlados),
+// luz lateral y de contorno, sombras de contacto, tejido por tipo de tela, pintura en polvo del
+// perchero, carga en dos pasos, calidad que se ajusta sola y vista sin 3D si no hay WebGL.
 // ?video  → modo de render cuadro por cuadro (lo usa tools/render-perchero.cjs para hacer el MP4).
+// ?sin3d  → fuerza la vista sin 3D (para probarla).
+// ?ligero → fuerza el modo de celular sencillo (menos luces, sombras y polvo).
 import * as THREE from 'three';
 import {RoomEnvironment} from './vendor/RoomEnvironment.js';
 
@@ -13,37 +18,7 @@ const FINE = !VIDEO && matchMedia('(hover: hover) and (pointer: fine)').matches;
 if (VIDEO) document.documentElement.classList.add('video');
 
 // ---------------------------------------------------------------- datos
-const CATALOGO = {
-	'naci-pa-ganar': {nombre: 'Naci Pa Ganar', precio: 650},
-	'only-cash': {nombre: 'Only Cash', precio: 550},
-	'2pac': {nombre: '2Pac', extra: 'All Eyez On Me', precio: 650},
-	'santa-grifa': {nombre: 'Santa Grifa', precio: 550},
-	'snoop-dogg': {nombre: 'Snoop Dogg', precio: 650},
-	sayonara: {nombre: 'Sayonara', precio: 550},
-	tyga: {nombre: 'Tyga', precio: 550},
-	'good-am': {nombre: 'GO:OD AM', extra: 'Mac Miller', precio: 550},
-	'el-vicio-y-la-fama': {nombre: 'El Vicio y La Fama', precio: 650},
-	'charles-ans': {nombre: 'Charles Ans', precio: 550},
-	grillz: {nombre: 'Grillz', precio: 550},
-	'dont-be-dumb': {nombre: 'Dont Be Dumb', extra: 'A$AP Rocky', precio: 550},
-};
-// canción de cada prenda: a = artista(s), t = canción. Suena sola al abrir la prenda (adelanto oficial de 30 s;
-// se busca primero en Apple Music y si no, en Deezer). La página no guarda ningún audio.
-const MUSICA = {
-	'naci-pa-ganar': {a: ['Faruz Feet'], t: "Nací Pa' Ganar"},
-	'only-cash': {a: ['Wu-Tang Clan'], t: 'C.R.E.A.M.'},
-	'2pac': {a: ['2Pac'], t: 'Do For Love'},
-	'santa-grifa': {a: ['Santa Grifa'], t: 'Mi Propio Infierno'},
-	'snoop-dogg': {a: ['Snoop Dogg'], t: "Drop It Like It's Hot"},
-	sayonara: null, // falta saber de qué artista es
-	tyga: {a: ['Tyga', 'Justin Bieber'], t: 'Wait For A Minute'},
-	'good-am': {a: ['Mac Miller'], t: 'Weekend'},
-	'el-vicio-y-la-fama': {a: ['Gera MX'], t: 'Panteones y Calacas'},
-	'charles-ans': {a: ['Charles Ans'], t: 'Si Nunca Va a Amanecer'},
-	grillz: {a: ['Nelly'], t: 'Grillz'},
-	'dont-be-dumb': {a: ['A$AP Rocky'], t: 'Stay Here 4 Life'},
-};
-const LINEA = {playera: 'Playera boxy fit', hoodie: 'Hoodie', sudadera: 'Sudadera'};
+import {CATALOGO, MUSICA, LINEA, ESPALDA_FOTO} from './datos.js';
 const ALTO = {playera: 0.7, sudadera: 0.7, hoodie: 0.86}; // metros
 const GROSOR = {playera: 0.024, sudadera: 0.03, hoodie: 0.04};
 const HERO = '2pac'; // la prenda que se abre en el video
@@ -90,55 +65,135 @@ const ui = {
 	fly: $('fly'), touch: $('touch'), ripple: $('ripple'), outro: $('outro'), intro: $('intro'), loader: $('loader'), bar: $('bar'),
 	sizes: [...$('sizes').children], add: $('addBtn'), items: $('items'), total: $('total'),
 	sound: $('soundBtn'), hideBtn: $('hideBtn'), showBtn: $('showBtn'),
+	zoomBtn: $('zoomBtn'), zhint: $('zhint'), backNote: $('backNote'),
 	pName: $('pName'), pLine: $('pLine'), pPrice: $('pPrice'), pSizeTxt: $('pSizeTxt'), pKicker: $('pKicker'),
 };
 ui.hint.textContent = FINE ? 'Pasa el mouse por el perchero · clic para verla' : 'Desliza el dedo por el perchero · toca una prenda';
+ui.zhint.textContent = FINE ? 'Doble clic o rueda del mouse para acercar' : 'Doble toque o pellizca para acercar';
 
 // ---------------------------------------------------------------- render
+// Sin WebGL 2 (o con ?sin3d) se muestra la tienda en 2D con las mismas prendas, tallas y carrito.
+const SIN3D = new URLSearchParams(location.search).has('sin3d');
+function webgl2() {
+	try {
+		const c = document.createElement('canvas');
+		return !!(window.WebGL2RenderingContext && c.getContext('webgl2'));
+	} catch (e) {
+		return false;
+	}
+}
+async function fallback(why) {
+	console.warn('Perchero sin 3D:', why);
+	canvas.style.display = 'none';
+	const {start} = await import('./respaldo.js');
+	start();
+	await new Promise(() => {}); // el resto del 3D no corre (sin lanzar error)
+}
+if (SIN3D || !webgl2()) await fallback(SIN3D ? 'pedido con ?sin3d' : 'el navegador no tiene WebGL 2');
+
+// Gama del equipo: los celulares sencillos usan sombras más chicas, menos polvo y menos resolución.
+// Además la resolución se ajusta sola según cuánto tarda cada cuadro (ver adaptQuality).
+const MOBILE = matchMedia('(pointer: coarse)').matches;
+const LOW = new URLSearchParams(location.search).has('ligero') || (!VIDEO && ((navigator.deviceMemory || 8) <= 3 || (navigator.hardwareConcurrency || 8) <= 3 || (MOBILE && Math.min(screen.width, screen.height) < 380)));
+const DPR_MAX = VIDEO ? 2 : Math.min(devicePixelRatio || 1, LOW ? 1.5 : MOBILE ? 2 : 1.75);
 let renderer;
 try {
 	renderer = new THREE.WebGLRenderer({canvas, antialias: true, preserveDrawingBuffer: VIDEO, powerPreference: 'high-performance'});
 } catch (e) {
-	ui.loader.innerHTML = '<p class="err">Tu navegador no pudo abrir el 3D. Prueba en Chrome o Safari actualizados.</p>';
-	throw e;
+	await fallback('no se pudo abrir WebGL: ' + e.message);
 }
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, VIDEO ? 2 : 1.75));
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+let dpr = DPR_MAX;
+renderer.setPixelRatio(dpr);
+// Neutral (Khronos PBR Neutral): respeta el color real de la prenda; el blanco no se quema ni se pinta de gris
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.3;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// si el celular pierde el contexto de WebGL (poca memoria) se pasa a la vista sin 3D
+canvas.addEventListener('webglcontextlost', (e) => {
+	e.preventDefault();
+	setTimeout(() => {
+		if (renderer.getContext().isContextLost()) fallback('se perdió el contexto de WebGL').catch(() => {});
+	}, 2500);
+});
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x050505);
-scene.fog = new THREE.Fog(0x050505, 7, 15);
+scene.background = new THREE.Color(0x070707);
+scene.fog = new THREE.Fog(0x070707, 6.5, 16);
 const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.32;
+
+// Entorno de estudio para los reflejos: cuarto oscuro con softboxes. Es lo que se ve reflejado en
+// el perchero y en los ganchos (franjas suaves de luz, no un cuarto gris).
+function studioEnvironment() {
+	const env = new THREE.Scene();
+	const room = new THREE.Mesh(new THREE.BoxGeometry(14, 8, 14), new THREE.MeshBasicMaterial({color: 0x0b0b0c, side: THREE.BackSide}));
+	room.position.y = 3;
+	env.add(room);
+	const panel = (w, h, power, x, y, z, color = 0xffffff) => {
+		const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide}));
+		m.position.set(x, y, z);
+		m.lookAt(0, 1.1, 0);
+		env.add(m);
+		return m;
+	};
+	panel(2.6, 1.7, 9, 1.6, 4.6, 3.2, 0xfff4e8); // softbox principal (arriba al frente)
+	panel(0.5, 3.4, 7, -4.2, 2.2, -1.6, 0xf2f4ff); // tira de contorno izquierda
+	panel(0.5, 3.4, 6, 4.4, 2.2, -1.4, 0xf2f4ff); // tira de contorno derecha
+	panel(3.2, 0.9, 2.2, -2.6, 2.6, 3.6); // relleno suave
+	panel(6, 3, 1.4, 0, 1.4, 5.2, 0xfff8f0); // rebote grande al frente (como el reflector blanco del fotógrafo)
+	panel(3, 2.4, 1.8, -4.4, 1.7, 2.6, 0xfff8f0); // relleno lateral izquierdo
+	panel(3, 2.4, 1.2, 4.4, 1.7, 2.6, 0xfff8f0); // relleno lateral derecho
+	panel(6, 6, 0.35, 0, 7.5, 0); // techo
+	const tex = pmrem.fromScene(env, 0.02).texture;
+	env.traverse((o) => o.geometry && o.geometry.dispose());
+	return tex;
+}
+scene.environment = studioEnvironment();
+scene.environmentIntensity = 0.8;
 
 const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 80);
 scene.add(cam);
 
 // ---------------------------------------------------------------- luces
-const hemi = new THREE.HemisphereLight(0xffffff, 0x1a1a1a, 0.35);
+// Esquema de estudio de moda: principal suave arriba al frente, lateral rasante que saca la
+// textura de la tela, dos de contorno atrás que separan las prendas del fondo y una al fondo.
+const hemi = new THREE.HemisphereLight(0xffffff, 0x1a1a1a, 0.32);
 scene.add(hemi);
-const key = new THREE.SpotLight(0xfff3e6, 90, 0, 0.5, 0.8, 2);
+const key = new THREE.SpotLight(0xfff6ee, 95, 0, 0.5, 0.9, 2);
 key.position.set(0.55, 4.7, 2.3);
 key.target.position.set(0, 0.75, 0);
 key.castShadow = true;
-key.shadow.mapSize.set(2048, 2048);
+key.shadow.mapSize.set(LOW ? 1024 : 2048, LOW ? 1024 : 2048);
 key.shadow.camera.near = 1.5;
 key.shadow.camera.far = 9;
 key.shadow.bias = -0.0004;
 key.shadow.normalBias = 0.02;
 key.shadow.radius = 5;
 scene.add(key, key.target);
-const rim = new THREE.SpotLight(0xdde5ff, 70, 0, 0.62, 0.9, 2);
-rim.position.set(-1.9, 3.4, -2.7);
+const side = new THREE.SpotLight(0xffe6cc, 16, 0, 0.42, 1, 2); // lateral (saca la textura sin arrugar de más)
+side.position.set(3.4, 1.9, 1.6);
+side.target.position.set(0, 1.0, 0);
+if (!LOW) scene.add(side, side.target); // en celulares sencillos cada luz cuesta: solo las esenciales
+const rim = new THREE.SpotLight(0xeef1ff, 85, 0, 0.62, 0.9, 2);
+rim.position.set(-1.9, 3.4, -2.4);
 rim.target.position.set(0, 1.0, 0);
+const rim2 = new THREE.SpotLight(0xeef1ff, 60, 0, 0.62, 0.9, 2);
+rim2.position.set(2.2, 3.1, -2.3);
+rim2.target.position.set(0, 1.0, 0);
 scene.add(rim, rim.target);
+if (!LOW) scene.add(rim2, rim2.target);
+const backLight = new THREE.SpotLight(0xffffff, 40, 0, 0.75, 1, 2); // charco de luz en el fondo (profundidad)
+backLight.position.set(0, 3.2, 0.3);
+backLight.target.position.set(0, 1.3, -3.2);
+if (!LOW) scene.add(backLight, backLight.target);
+// luces de la vista de producto (siguen a la prenda abierta)
 const prodLight = new THREE.DirectionalLight(0xffffff, 0);
-scene.add(prodLight, prodLight.target);
-const KEY_I = key.intensity, RIM_I = rim.intensity, HEMI_I = hemi.intensity;
+const prodSide = new THREE.DirectionalLight(0xfffaf5, 0);
+const prodRimL = new THREE.DirectionalLight(0xe4ebff, 0);
+const prodRimR = new THREE.DirectionalLight(0xe4ebff, 0);
+const prodFill = new THREE.DirectionalLight(0xffffff, 0); // relleno grande desde la cámara
+for (const l of LOW ? [prodLight, prodRimL, prodFill] : [prodLight, prodSide, prodRimL, prodRimR, prodFill]) scene.add(l, l.target);
+const KEY_I = key.intensity, RIM_I = rim.intensity, RIM2_I = rim2.intensity, SIDE_I = side.intensity, BACK_I = backLight.intensity, HEMI_I = hemi.intensity;
 
 // ---------------------------------------------------------------- texturas de apoyo
 const loadMgr = new THREE.LoadingManager();
@@ -159,36 +214,160 @@ function radialTexture(stops) {
 	return t;
 }
 
-// ---------------------------------------------------------------- piso y pared
+// ---------------------------------------------------------------- ciclorama (piso y fondo en una pieza)
+// Como en un estudio de foto: el piso sube en curva hasta la pared, sin esquina. Así el fondo
+// se pierde en degradado y da profundidad. Sigue siendo el cemento de la versión actual.
 const cementP = texLoader.loadAsync(asset('cemento.jpg'));
-const floorMat = new THREE.MeshStandardMaterial({color: 0x9a9a9a, roughness: 0.94, metalness: 0});
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), floorMat);
-floor.rotation.x = -Math.PI / 2;
-floor.receiveShadow = true;
-scene.add(floor);
-const wallMat = new THREE.MeshStandardMaterial({color: 0x5a5a5a, roughness: 0.96});
-const wall = new THREE.Mesh(new THREE.PlaneGeometry(18, 8), wallMat);
-wall.position.set(0, 4, -2.9);
-wall.receiveShadow = true;
-scene.add(wall);
+const cycMat = new THREE.MeshStandardMaterial({color: 0x8a8a8c, roughness: 0.92, metalness: 0});
+function cycloramaGeometry() {
+	const W = 22, zFront = 9, zCove = -2.0, R = 1.4, top = 8;
+	// perfil (z, y) del piso a la pared
+	const prof = [];
+	for (let k = 0; k <= 12; k++) prof.push([lerp(zFront, zCove, k / 12), 0]);
+	for (let k = 1; k <= 16; k++) {
+		const a = (k / 16) * Math.PI / 2;
+		prof.push([zCove - Math.sin(a) * R, R - Math.cos(a) * R]);
+	}
+	for (let k = 1; k <= 8; k++) prof.push([zCove - R, R + (top - R) * (k / 8)]);
+	const nx = 24, pos = [], uv = [], idx = [];
+	let run = 0;
+	prof.forEach((p, j) => {
+		if (j) run += Math.hypot(p[0] - prof[j - 1][0], p[1] - prof[j - 1][1]);
+		for (let i = 0; i <= nx; i++) {
+			const x = (i / nx - 0.5) * W;
+			pos.push(x, p[1], p[0]);
+			uv.push(x / 0.9, run / 0.9); // cemento repetido cada 90 cm, como antes
+		}
+	});
+	for (let j = 0; j < prof.length - 1; j++)
+		for (let i = 0; i < nx; i++) {
+			const a = j * (nx + 1) + i, b = a + nx + 1;
+			idx.push(a, a + 1, b, b, a + 1, b + 1);
+		}
+	const g = new THREE.BufferGeometry();
+	g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+	g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+	g.setIndex(idx);
+	g.computeVertexNormals();
+	return g;
+}
+const cyc = new THREE.Mesh(cycloramaGeometry(), cycMat);
+cyc.receiveShadow = true;
+scene.add(cyc);
 function applyCement(tex) {
 	tex.colorSpace = THREE.SRGBColorSpace;
-	const make = (rx, ry) => {
-		const t = tex.clone();
-		t.wrapS = t.wrapT = THREE.RepeatWrapping;
-		t.repeat.set(rx, ry);
-		t.anisotropy = maxAniso;
-		t.needsUpdate = true;
-		return t;
-	};
-	floorMat.map = make(22, 22);
-	wallMat.map = make(9, 4);
-	floorMat.needsUpdate = wallMat.needsUpdate = true;
+	tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+	tex.anisotropy = maxAniso;
+	tex.needsUpdate = true;
+	cycMat.map = tex;
+	// el mismo cemento como relieve muy leve: la luz rasante lo saca sin cambiar su color
+	cycMat.bumpMap = tex;
+	cycMat.bumpScale = 0.6;
+	cycMat.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- sombra de contacto
+// Donde el perchero toca el piso la sombra es oscura y apretada (la del foco no alcanza a
+// dibujarla). Se calcula una sola vez desde abajo con una cámara ortográfica y se difumina.
+function contactShadow(objects, w = 2.9, d = 1.2, res = LOW ? 256 : 512) {
+	const rt = new THREE.WebGLRenderTarget(res, Math.round((res * d) / w));
+	const rtB = rt.clone();
+	const oc = new THREE.OrthographicCamera(-w / 2, w / 2, d / 2, -d / 2, 0, 0.45);
+	oc.rotation.x = Math.PI / 2; // mira hacia arriba desde el piso
+	oc.position.y = -0.001;
+	const depthMat = new THREE.ShaderMaterial({
+		uniforms: {uFar: {value: 0.45}},
+		vertexShader: 'varying float vH; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vH = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
+		fragmentShader: 'uniform float uFar; varying float vH; void main(){ float a = pow(clamp(1.0 - vH / uFar, 0.0, 1.0), 2.2); gl_FragColor = vec4(0.0, 0.0, 0.0, a); }',
+		side: THREE.DoubleSide,
+	});
+	const blur = new THREE.ShaderMaterial({
+		uniforms: {tDiffuse: {value: null}, uDir: {value: new THREE.Vector2()}},
+		vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+		fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uDir; varying vec2 vUv;
+			void main(){ vec4 s = vec4(0.0); float wsum = 0.0;
+			for (int i = -6; i <= 6; i++) { float w = exp(-float(i*i) / 18.0); s += texture2D(tDiffuse, vUv + uDir * float(i)) * w; wsum += w; }
+			gl_FragColor = s / wsum; }`,
+		depthTest: false,
+	});
+	const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blur);
+	const qs = new THREE.Scene();
+	qs.add(quad);
+	const qc = new THREE.Camera();
+	const tmp = new THREE.Scene();
+	const prevBg = scene.background;
+	tmp.overrideMaterial = depthMat;
+	const parents = objects.map((o) => o.parent);
+	objects.forEach((o) => tmp.add(o));
+	const prevCol = renderer.getClearColor(new THREE.Color()), prevA = renderer.getClearAlpha();
+	renderer.setClearColor(0x000000, 0);
+	renderer.setRenderTarget(rt);
+	renderer.clear();
+	renderer.render(tmp, oc);
+	for (let pass = 0; pass < 3; pass++) {
+		const r = 1 + pass;
+		blur.uniforms.tDiffuse.value = rt.texture;
+		blur.uniforms.uDir.value.set(r / rt.width, 0);
+		renderer.setRenderTarget(rtB);
+		renderer.render(qs, qc);
+		blur.uniforms.tDiffuse.value = rtB.texture;
+		blur.uniforms.uDir.value.set(0, r / rt.height);
+		renderer.setRenderTarget(rt);
+		renderer.render(qs, qc);
+	}
+	renderer.setRenderTarget(null);
+	renderer.setClearColor(prevCol, prevA);
+	objects.forEach((o, i) => parents[i].add(o));
+	scene.background = prevBg;
+	rtB.dispose();
+	depthMat.dispose();
+	const plane = new THREE.Mesh(
+		new THREE.PlaneGeometry(w, d),
+		new THREE.MeshBasicMaterial({map: rt.texture, transparent: true, opacity: 0.85, depthWrite: false, fog: false}),
+	);
+	plane.rotation.x = -Math.PI / 2;
+	plane.scale.y = -1; // la cámara de abajo ve el piso al revés
+	plane.position.y = 0.0015;
+	plane.renderOrder = 1;
+	return plane;
 }
 
 // ---------------------------------------------------------------- perchero (el de la foto)
-const metal = new THREE.MeshPhysicalMaterial({color: 0x0c0c0d, metalness: 0.55, roughness: 0.34, clearcoat: 0.5, clearcoatRoughness: 0.25});
-const rubber = new THREE.MeshStandardMaterial({color: 0x2a2a2a, roughness: 0.9});
+// Pintura electrostática negra (acabado industrial): base mate con capa satinada encima y la
+// "piel de naranja" típica de la pintura en polvo. Refleja los softboxes como franjas suaves.
+function orangePeel() {
+	const c = document.createElement('canvas');
+	c.width = c.height = 128;
+	const g = c.getContext('2d');
+	const img = g.createImageData(128, 128);
+	let s = 7;
+	const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+	const h = new Float32Array(128 * 128);
+	for (let k = 0; k < 90; k++) {
+		const cx = r() * 128, cy = r() * 128, rad = 4 + r() * 9, amp = r() - 0.5;
+		for (let y = -14; y <= 14; y++)
+			for (let x = -14; x <= 14; x++) {
+				const d = (x * x + y * y) / (rad * rad);
+				if (d < 1) h[((Math.round(cy + y) + 128) % 128) * 128 + ((Math.round(cx + x) + 128) % 128)] += amp * (1 - d) * (1 - d);
+			}
+	}
+	for (let i = 0; i < h.length; i++) {
+		const v = 128 + h[i] * 60;
+		img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+		img.data[i * 4 + 3] = 255;
+	}
+	g.putImageData(img, 0, 0);
+	const t = new THREE.CanvasTexture(c);
+	t.wrapS = t.wrapT = THREE.RepeatWrapping;
+	t.repeat.set(30, 1.2);
+	return t;
+}
+const metal = new THREE.MeshPhysicalMaterial({
+	color: 0x0b0b0c, metalness: 0.15, roughness: 0.55,
+	clearcoat: 1, clearcoatRoughness: 0.2, bumpMap: orangePeel(), bumpScale: 0.35, envMapIntensity: 1.25,
+});
+
+const rubber = new THREE.MeshStandardMaterial({color: 0x1c1c1c, roughness: 0.95});
 const rack = new THREE.Group();
 scene.add(rack);
 const TUBE_R = 0.0135;
@@ -259,6 +438,7 @@ const FOOT_TOP = 0.148;
 		}
 	});
 }
+scene.add(contactShadow([rack]));
 
 // ---------------------------------------------------------------- gancho cromado
 // cromo cepillado: rayitas finas a lo largo del alambre (roughness disparejo) y brillo estirado (anisotropy)
@@ -293,7 +473,7 @@ function scratchTex() {
 	t.anisotropy = 8;
 	return t;
 }
-const chrome = new THREE.MeshPhysicalMaterial({color: 0xe4e4e8, metalness: 1, roughness: 1, roughnessMap: scratchTex(), anisotropy: 0.65, anisotropyRotation: 0, clearcoat: 0.35, clearcoatRoughness: 0.08, envMapIntensity: 1.6});
+const chrome = new THREE.MeshPhysicalMaterial({color: 0xdedfe3, metalness: 1, roughness: 0.75, roughnessMap: scratchTex(), anisotropy: 0.55, anisotropyRotation: 0, envMapIntensity: 1.9});
 const hookGeo = (() => {
 	const R = 0.021, cy = TUBE_R + 0.0035 - R; // el arco descansa sobre el tubo
 	const pts = [];
@@ -407,7 +587,7 @@ function drape(x, y, W, H, seed) {
 	return z * 0.0035 * Math.pow(yn, 1.4);
 }
 function inflated(img, W, H, depth, sign, seed = 0) {
-	const sx = 110, sy = Math.max(8, Math.round((sx * H) / W));
+	const sx = LOW ? 80 : 110, sy = Math.max(8, Math.round((sx * H) / W));
 	const geo = new THREE.PlaneGeometry(W, H, sx, sy);
 	// distancia al borde en una rejilla 2× más fina, luego suavizada: así la orilla no sale dentada
 	const F = 2, fw = sx * F + 1, fh = sy * F + 1;
@@ -464,6 +644,101 @@ function alphaSampler(img) {
 	return (u, v) => data[Math.round((1 - v) * (h - 1)) * w + Math.round(u * (w - 1))] || 0;
 }
 
+// ---------------------------------------------------------------- tela
+// Cada tipo de tela tiene su propio tejido (mapa normal repetible, ver tools/texturas-pro.py):
+// jersey en las playeras, felpa en hoodies y sudaderas. Se mezcla con el relieve sacado de la
+// foto de cada prenda y casi desaparece sobre la tinta del estampado (la tinta es lisa).
+const px1 = (r, g, b) => {
+	const t = new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1);
+	t.needsUpdate = true;
+	return t;
+};
+const FLAT_N = px1(128, 128, 255); // relieve plano mientras carga el de la prenda
+const FLAT_M = px1(255, 240, 0); // sin sombra de orilla, algodón mate
+const tejido = (name) => {
+	const t = texLoader.load(asset(`prendas/tejido-${name}.webp`));
+	t.wrapS = t.wrapT = THREE.RepeatWrapping;
+	t.colorSpace = THREE.NoColorSpace;
+	t.anisotropy = Math.min(8, maxAniso);
+	return t;
+};
+const TEJIDO = {jersey: tejido('jersey'), felpa: tejido('felpa')};
+const TILE_M = {jersey: 0.02, felpa: 0.024}; // metros que mide un mosaico del tejido
+function garmentMaterial(map, tipo, dark, W, H) {
+	const fleece = tipo !== 'playera';
+	const kind = fleece ? 'felpa' : 'jersey';
+	const mat = new THREE.MeshPhysicalMaterial({
+		map, alphaTest: 0.5, alphaToCoverage: true, metalness: 0, side: THREE.DoubleSide, envMapIntensity: dark ? 0.9 : 0.6,
+		roughness: 1, roughnessMap: FLAT_M, aoMap: FLAT_M, aoMapIntensity: 0.9,
+		// el relieve sale de la foto: en tela blanca cualquier sombra de la foto se vuelve arruga, así que va más suave
+		normalMap: FLAT_N, normalScale: new THREE.Vector2().setScalar(dark ? (fleece ? 0.35 : 0.45) : fleece ? 0.16 : 0.14),
+		// algodón: casi sin reflejo especular; la felpa perchada tiene más "pelusa" (sheen) que el jersey
+		specularIntensity: fleece ? 0.28 : 0.38,
+		sheen: fleece ? 1 : 0.65, sheenRoughness: fleece ? 0.9 : 0.72,
+		sheenColor: new THREE.Color(dark ? (fleece ? 0x2a2a2f : 0x1e1e22) : fleece ? 0x2a2a2a : 0x1e1e1e),
+	});
+	const u = {
+		detailMap: {value: TEJIDO[kind]},
+		detailRepeat: {value: new THREE.Vector2(W / TILE_M[kind], H / TILE_M[kind])},
+		detailScale: {value: (fleece ? 0.5 : 0.42) * (dark ? 1 : 1.35)},
+	};
+	mat.onBeforeCompile = (sh) => {
+		Object.assign(sh.uniforms, u);
+		sh.fragmentShader = sh.fragmentShader
+			.replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\nuniform sampler2D detailMap; uniform vec2 detailRepeat; uniform float detailScale;')
+			.replace(
+				'#include <normal_fragment_maps>',
+				THREE.ShaderChunk.normal_fragment_maps.replace(
+					'mapN.xy *= normalScale;',
+					`mapN.xy *= normalScale;
+					vec3 detN = texture2D( detailMap, vNormalMapUv * detailRepeat ).xyz * 2.0 - 1.0;
+					float fabricAmt = smoothstep( 0.7, 0.9, texture2D( roughnessMap, vRoughnessMapUv ).g );
+					mapN.xy += detN.xy * detailScale * mix( 0.25, 1.0, fabricAmt );`,
+				),
+			);
+	};
+	mat.customProgramCacheKey = () => 'tela-ha';
+	return mat;
+}
+// Paso 2: foto completa + relieve + brillo, una prenda a la vez (primero la que está abierta).
+let upgrading = null;
+function upgradeGarments() {
+	if (upgrading) return upgrading;
+	const loader = new THREE.TextureLoader();
+	const load = (url, color) =>
+		new Promise((res) =>
+			loader.load(url, (t) => {
+				t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+				t.anisotropy = maxAniso;
+				res(t);
+			}, undefined, () => res(null)),
+		);
+	const one = async (g) => {
+		g.hd = true;
+		const [f, b, nf, mf, nb, mb] = await Promise.all([
+			load(asset(`prendas/${g.slug}-frente.webp`), true), load(asset(`prendas/${g.slug}-espalda.webp`), true),
+			...['frente-n', 'frente-m', 'espalda-n', 'espalda-m'].map((k) => load(asset(`prendas/${g.slug}-${k}.webp`), false)),
+		]);
+		for (const [mat, map, nrm, orm] of [[g.front.material, f, nf, mf], [g.back.material, b, nb, mb]]) {
+			if (map) {
+				const old = mat.map;
+				mat.map = map;
+				old.dispose();
+			}
+			if (nrm) mat.normalMap = nrm;
+			if (orm) mat.roughnessMap = mat.aoMap = orm;
+		}
+	};
+	upgrading = (async () => {
+		for (;;) {
+			const next = (S.sel && !S.sel.hd && S.sel) || G.find((g) => g.slug === HERO && !g.hd) || G.find((g) => !g.hd);
+			if (!next) break;
+			await one(next);
+		}
+	})();
+	return upgrading;
+}
+
 const G = []; // prendas
 const pickables = [];
 async function buildGarments() {
@@ -489,32 +764,15 @@ async function buildGarments() {
 				res(t);
 			}, undefined, rej),
 		);
-	const loadData = (url) =>
-		loadTex(url).then((t) => {
-			t.colorSpace = THREE.NoColorSpace;
-			return t;
-		});
-	const texes = await Promise.all(meta.flatMap((m) => [loadTex(asset(`prendas/${m.slug}-frente.webp`)), loadTex(asset(`prendas/${m.slug}-espalda.webp`))]));
-	// relieve (normal map) y R = sombra en orillas, G = roughness (la tinta brilla más que el algodón)
-	const extra = await Promise.all(meta.flatMap((m) => ['frente-n', 'frente-m', 'espalda-n', 'espalda-m'].map((k) => loadData(asset(`prendas/${m.slug}-${k}.webp`)).catch(() => null))));
+	const texes = await Promise.all(meta.flatMap((m) => [loadTex(asset(`prendas/${m.slug}-frente-s.webp`)), loadTex(asset(`prendas/${m.slug}-espalda-s.webp`))]));
 	const n = meta.length;
 	meta.forEach((m, i) => {
 		const info = CATALOGO[m.slug] || {nombre: m.slug, precio: 550};
 		const H = ALTO[m.tipo], W = (H * m.w) / m.h, depth = GROSOR[m.tipo];
 		const tf = texes[i * 2], tb = texes[i * 2 + 1];
-		const [nf, mf, nb, mb] = extra.slice(i * 4, i * 4 + 4);
 		const dark = parseInt(m.tela.slice(1, 3), 16) < 80;
-		const fleece = m.tipo !== 'playera';
-		const mat = (map, nrm, orm) =>
-			new THREE.MeshPhysicalMaterial({
-				map, alphaTest: 0.5, alphaToCoverage: true, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.55,
-				roughness: orm ? 1 : 0.92, roughnessMap: orm, aoMap: orm, aoMapIntensity: 0.9,
-				normalMap: nrm, normalScale: new THREE.Vector2(fleece ? 0.35 : 0.45, fleece ? 0.35 : 0.45),
-				// brillito suave de la tela de algodón (más en la felpa de sudaderas)
-				sheen: 1, sheenRoughness: 0.85, sheenColor: new THREE.Color(dark ? (fleece ? 0x26262a : 0x1c1c20) : 0x1e1e1e),
-			});
-		const front = new THREE.Mesh(inflated(tf.image, W, H, depth, 1, i + 1), mat(tf, nf, mf));
-		const back = new THREE.Mesh(inflated(tb.image, W, H, depth, -1, i + 1), mat(tb, nb, mb));
+		const front = new THREE.Mesh(inflated(tf.image, W, H, depth, 1, i + 1), garmentMaterial(tf, m.tipo, dark, W, H));
+		const back = new THREE.Mesh(inflated(tb.image, W, H, depth, -1, i + 1), garmentMaterial(tb, m.tipo, dark, W, H));
 		const body = new THREE.Group();
 		body.add(front, back);
 		body.position.y = -NECK + m.cuello[1] * H - H / 2;
@@ -543,6 +801,7 @@ async function buildGarments() {
 		const g = {
 			i, slug: m.slug, tipo: m.tipo, cat: m.tipo === 'playera' ? 'playera' : 'abrigo',
 			nombre: info.nombre, extra: info.extra, precio: info.precio, src: asset(`prendas/${m.slug}-frente.webp`), aspect: m.w / m.h,
+			backIsPhoto: ESPALDA_FOTO.has(m.slug), hd: false, dark,
 			W, H, pivot, body, front, back,
 			mats: [front.material, back.material, tag.material],
 			top: 0.03, bottom: body.position.y - H / 2,
@@ -560,7 +819,7 @@ async function buildGarments() {
 }
 
 // ---------------------------------------------------------------- polvo y haz de luz
-const DUST_N = 320;
+const DUST_N = LOW ? 160 : 320;
 const dustGeo = new THREE.BufferGeometry();
 const dustPos = new Float32Array(DUST_N * 3), dustCol = new Float32Array(DUST_N * 3), dustSeed = new Float32Array(DUST_N * 4);
 for (let i = 0; i < DUST_N; i++) {
@@ -785,7 +1044,19 @@ const S = {
 	camOverride: null,
 	parallax: {x: 0, y: 0},
 	events: [],
+	// zoom de la prenda abierta: 1 = normal, hasta 3.2. pan = corrimiento en metros (plano de la prenda)
+	zoom: 1,
+	zoomV: 1,
+	pan: {x: 0, y: 0},
+	panV: {x: 0, y: 0},
+	view: {halfW: 1, halfH: 1, ndcX: 0, ndcY: 0},
+	fling: 0, // giro que sigue después de soltar (rad/s)
+	autoHid: false,
+	pointers: new Map(),
+	pinch: null,
+	lastTap: null,
 };
+const ZOOM_MAX = 3.2;
 const ray = new THREE.Raycaster();
 
 // ---------------------------------------------------------------- cámara
@@ -829,12 +1100,14 @@ function showcase(g, out) {
 	const dShow = span / ((portrait ? 0.4 : 0.6) * t2);
 	// más grande, pero sin salirse a los lados (en vertical la pantalla es angosta) y nunca más chica
 	const dFit = Math.max(span / ((portrait ? 0.62 : 0.74) * t2), g.W / (0.94 * t2 * cam.aspect));
-	const d = lerp(dShow, Math.min(dShow, dFit), hd);
+	// zoom: la cámara no se mueve, la prenda se acerca (así la cortina y el halo siguen igual)
+	const d = lerp(dShow, Math.min(dShow, dFit), hd) / S.zoomV;
 	const halfH = d * Math.tan(vf), halfW = halfH * cam.aspect;
 	const ndcX = portrait ? 0 : lerp(-0.3, 0, hd);
 	const ndcY = portrait ? lerp(0.26, 0.02, hd) : -0.02;
 	const mid = (g.top + g.bottom) / 2;
-	out.set(ndcX * halfW, ndcY * halfH - mid, -d).applyMatrix4(cam.matrixWorld);
+	Object.assign(S.view, {halfW, halfH, ndcX, ndcY, d});
+	out.set(ndcX * halfW + S.panV.x, ndcY * halfH - mid + S.panV.y, -d).applyMatrix4(cam.matrixWorld);
 	return d;
 }
 
@@ -867,12 +1140,22 @@ function select(g) {
 	ui.pLine.textContent = g.extra ? `${LINEA[g.tipo]} · ${g.extra}` : LINEA[g.tipo];
 	ui.pPrice.textContent = '$' + g.precio;
 	S.hover = -1;
+	S.selAt = S.t;
+	S.zoom = S.zoomV = 1;
+	S.pan.x = S.pan.y = S.panV.x = S.panV.y = 0;
+	if (!g.hd) {
+		// que esta prenda sea la siguiente en recibir su foto completa
+		upgrading = null;
+		upgradeGarments();
+	}
 	music.play(g);
 	log('select');
 }
 function deselect() {
 	if (!S.sel) return;
 	S.selTarget = 0;
+	setZoom(1);
+	S.fling = 0;
 	music.stop();
 	// dejar el giro entre -π y π para que regrese por el camino corto
 	const tw = Math.PI * 2;
@@ -880,6 +1163,38 @@ function deselect() {
 	S.spin.v -= k;
 	S.spin.t -= k;
 	log('back');
+}
+// zoom hacia un punto de la pantalla (ndc): ese punto de la prenda queda al centro
+function setZoom(z, ndc) {
+	const g = S.sel;
+	z = clamp(z, 1, ZOOM_MAX);
+	if (g && ndc && z > 1.01) {
+		const v = S.view;
+		// punto tocado medido desde el centro de la prenda, en metros
+		const lx = ndc.x * v.halfW - (v.ndcX * v.halfW + S.panV.x);
+		const ly = ndc.y * v.halfH - (v.ndcY * v.halfH + S.panV.y);
+		S.pan.x = -lx;
+		S.pan.y = -ly;
+	}
+	if (z <= 1.01) S.pan.x = S.pan.y = 0;
+	S.zoom = z;
+	clampPan();
+	// con zoom se esconde la ficha para ver la prenda completa; al regresar vuelve sola
+	if (z > 1.01 && !S.hide) {
+		S.hide = 1;
+		S.autoHid = true;
+	} else if (z <= 1.01 && S.autoHid) {
+		S.hide = 0;
+		S.autoHid = false;
+	}
+}
+function clampPan() {
+	const g = S.sel;
+	if (!g) return;
+	const k = clamp((S.zoom - 1) / (ZOOM_MAX - 1), 0, 1);
+	const span = g.top - g.bottom;
+	S.pan.x = clamp(S.pan.x, -g.W * 0.5 * k - 0.02, g.W * 0.5 * k + 0.02);
+	S.pan.y = clamp(S.pan.y, -span * 0.5 * k - 0.02, span * 0.5 * k + 0.02);
 }
 function chooseSize(i) {
 	S.size = ui.sizes[i].textContent;
@@ -949,45 +1264,100 @@ function setPointer(x, y) {
 	S.pointer.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
 }
 if (!VIDEO) {
+	const ndcOf = (x, y) => ({x: (x / innerWidth) * 2 - 1, y: -(y / innerHeight) * 2 + 1});
+	const pinchDist = () => {
+		const [p, q] = [...S.pointers.values()];
+		return Math.hypot(p.x - q.x, p.y - q.y);
+	};
 	canvas.addEventListener('pointermove', (e) => {
+		if (S.pointers.has(e.pointerId)) S.pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
 		setPointer(e.clientX, e.clientY);
 		S.pointerIn = e.pointerType === 'mouse' || !!S.down;
 		S.lastInput = S.t;
+		// pellizco con dos dedos: zoom de la prenda abierta
+		if (S.pinch && S.pointers.size === 2) {
+			setZoom(S.pinch.z * (pinchDist() / S.pinch.d));
+			return;
+		}
 		if (S.down) {
-			const dx = e.clientX - S.down.x;
-			if (Math.abs(dx) + Math.abs(e.clientY - S.down.y) > 8) S.down.moved = true;
-			if (S.sel && S.down.onSel) {
-				S.spin.t += (e.clientX - S.down.lx) * 0.012;
+			const dx = e.clientX - S.down.lx, dy = e.clientY - S.down.ly;
+			if (Math.abs(e.clientX - S.down.x) + Math.abs(e.clientY - S.down.y) > 8) S.down.moved = true;
+			if (S.sel && S.down.onSel && S.down.moved) {
+				if (S.zoom > 1.01) {
+					// con zoom, arrastrar mueve la prenda (para recorrer el estampado de cerca)
+					const mpp = (2 * S.view.halfW) / innerWidth;
+					S.pan.x += dx * mpp;
+					S.pan.y -= dy * mpp;
+					clampPan();
+				} else {
+					S.spin.t += dx * 0.012;
+					// velocidad del dedo para que la prenda siga girando al soltarla
+					const dt = Math.max(1 / 240, (e.timeStamp - S.down.ts) / 1000);
+					S.down.vel = lerp(S.down.vel, (dx * 0.012) / dt, 0.35);
+				}
 				S.lastDrag = S.t;
 				canvas.classList.add('dragging');
 			}
 			S.down.lx = e.clientX;
+			S.down.ly = e.clientY;
+			S.down.ts = e.timeStamp;
 		}
 	});
 	canvas.addEventListener('pointerdown', (e) => {
 		canvas.setPointerCapture(e.pointerId);
+		S.pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
 		setPointer(e.clientX, e.clientY);
 		S.pointerIn = true;
 		S.lastInput = S.t;
-		S.down = {x: e.clientX, y: e.clientY, lx: e.clientX, t: S.t, moved: false, onSel: !!S.sel, type: e.pointerType};
+		S.fling = 0;
+		if (S.sel && S.pointers.size === 2) {
+			S.pinch = {d: Math.max(20, pinchDist()), z: S.zoom};
+			S.down = null;
+			return;
+		}
+		S.down = {x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, ts: e.timeStamp, vel: 0, t: S.t, moved: false, onSel: !!S.sel, type: e.pointerType};
 	});
 	const up = (e) => {
+		S.pointers.delete(e.pointerId);
+		if (S.pinch) {
+			if (S.pointers.size < 2) S.pinch = null;
+			return;
+		}
 		if (!S.down) return;
 		const d = S.down;
 		S.down = null;
 		canvas.classList.remove('dragging');
 		if (e.type === 'pointercancel') return;
+		// soltar girando: inercia (si el dedo se quedó quieto antes de soltar, no)
+		if (d.moved && S.sel && S.zoom <= 1.01 && e.timeStamp - d.ts < 90) S.fling = clamp(d.vel, -14, 14);
 		if (!d.moved) {
 			if (S.drawerOpen) S.drawerOpen = 0;
 			else if (S.sel) {
 				const hits = (ray.setFromCamera(S.pointer, cam), ray.intersectObjects([S.sel.front, S.sel.back], false));
-				if (!hits.length) deselect();
+				// doble toque en la prenda: acercar ahí / regresar
+				const now = e.timeStamp, lt = S.lastTap;
+				if (hits.length && lt && now - lt.t < 320 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 40) {
+					setZoom(S.zoom > 1.01 ? 1 : 2.4, ndcOf(e.clientX, e.clientY));
+					S.lastTap = null;
+					log('zoom');
+				} else {
+					S.lastTap = {t: now, x: e.clientX, y: e.clientY};
+					if (!hits.length && S.zoom <= 1.01) deselect();
+					else if (!hits.length) setZoom(1);
+				}
 			} else select(pickAt(S.pointer));
 		}
 		if (d.type !== 'mouse') S.pointerIn = false;
 	};
 	canvas.addEventListener('pointerup', up);
 	canvas.addEventListener('pointercancel', up);
+	// rueda del mouse / trackpad: zoom hacia donde está el cursor
+	canvas.addEventListener('wheel', (e) => {
+		if (!S.sel) return;
+		e.preventDefault();
+		const z = S.zoom * Math.exp(-clamp(e.deltaY, -120, 120) * 0.0022);
+		setZoom(z, S.zoom <= 1.01 && z > 1.01 ? ndcOf(e.clientX, e.clientY) : null);
+	}, {passive: false});
 	canvas.addEventListener('pointerleave', (e) => {
 		if (e.pointerType === 'mouse') S.pointerIn = false;
 	});
@@ -1005,14 +1375,18 @@ if (!VIDEO) {
 		if (e.key === 'Enter' && !S.sel && S.kbd >= 0 && document.activeElement === canvas) select(G[S.kbd]);
 		if (e.key === 'Escape') {
 			if (S.drawerOpen) S.drawerOpen = 0;
+			else if (S.zoom > 1.01) setZoom(1);
 			else deselect();
 		}
+		if (S.sel && (e.key === '+' || e.key === '=')) setZoom(S.zoom * 1.3);
+		if (S.sel && e.key === '-') setZoom(S.zoom / 1.3);
 		if (S.sel && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
 			S.spin.t += e.key === 'ArrowLeft' ? -0.6 : 0.6;
 			S.lastDrag = S.t;
 		}
 	});
 	ui.back.addEventListener('click', deselect);
+	ui.zoomBtn.addEventListener('click', () => setZoom(S.zoom > 1.01 ? 1 : 2.4, {x: S.view.ndcX, y: S.view.ndcY + 0.12}));
 	ui.hideBtn.addEventListener('click', () => ((S.hide = 1), log('tap')));
 	ui.showBtn.addEventListener('click', () => ((S.hide = 0), log('tap')));
 	ui.sizes.forEach((b, i) => b.addEventListener('click', () => chooseSize(i)));
@@ -1044,7 +1418,12 @@ function updateGarments(dt) {
 
 		const swing = REDUCE ? 0 : Math.sin(t * 1.15 + g.sway) * 0.012 + clamp(g.rot.vel * 0.012, -0.08, 0.08);
 		tmpRack.set(g.baseX + g.off.v, RAIL_Y + g.pull.v * 0.04, g.pull.v);
-		if (isSel || (g === S.selPrev && S.selP > 0)) {
+		const onStage = isSel || (g === S.selPrev && S.selP > 0);
+		// la prenda abierta sale del perchero: ya no le caen las sombras del foco del perchero
+		// (si no, se ven manchas grises de las otras prendas y del gancho sobre la tela)
+		const recv = !(onStage && S.selP > 0.5);
+		if (g.front.receiveShadow !== recv) g.front.receiveShadow = g.back.receiveShadow = recv;
+		if (onStage) {
 			const e = ease(S.selP);
 			const d = showcase(g, tmpShow);
 			g.pivot.position.lerpVectors(tmpRack, tmpShow, e);
@@ -1054,14 +1433,20 @@ function updateGarments(dt) {
 			dimmer.position.set(0, 0, -(d + 0.8));
 			const hh = (d + 0.8) * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * 2.2;
 			dimmer.scale.set(hh * cam.aspect, hh, 1);
-			dimmer.material.opacity = 0.8 * e;
+			dimmer.material.opacity = 0.86 * e;
 			_v.set(0, (g.top + g.bottom) / 2, 0).add(g.pivot.position);
 			halo.position.copy(_v).addScaledVector(cam.getWorldDirection(_v2), 0.5);
 			halo.scale.setScalar(g.H * 2.6);
 			halo.material.opacity = 0.32 * e;
-			prodLight.intensity = 2.4 * e;
-			prodLight.target.position.copy(_v);
-			prodLight.position.copy(cam.position).add(_v2.set(-1.2, 1.4, 0.2).applyQuaternion(cam.quaternion));
+			// esquema de foto de producto alrededor de la prenda: principal suave arriba a la izquierda,
+			// lateral rasante a la derecha (saca el tejido y los pliegues) y dos contornos por detrás
+			// la ropa negra se ilumina más fuerte para que se lea la tela (como en foto de catálogo)
+			const rig = [[prodLight, g.dark ? 3.4 : 1.5, -1.2, 1.4, 0.9], [prodFill, g.dark ? 1.6 : 1.5, 0.1, 0.25, 3], [prodSide, g.dark ? 2.6 : 0.9, 2.2, 0.35, -0.2], [prodRimL, 3.0, -1.6, 0.9, -1.6], [prodRimR, 2.6, 1.7, 0.7, -1.6]];
+			for (const [l, I, x, y, z] of rig) {
+				l.intensity = I * e;
+				l.target.position.copy(_v);
+				l.position.copy(_v).add(_v2.set(x, y, z).applyQuaternion(cam.quaternion));
+			}
 		} else {
 			g.pivot.position.copy(tmpRack);
 			g.pivot.rotation.set(0, g.rot.v, swing);
@@ -1074,7 +1459,7 @@ function updateGarments(dt) {
 	if (!S.sel && S.selP <= 0) {
 		dimmer.material.opacity = 0;
 		halo.material.opacity = 0;
-		prodLight.intensity = 0;
+		prodLight.intensity = prodSide.intensity = prodRimL.intensity = prodRimR.intensity = prodFill.intensity = 0;
 	}
 }
 
@@ -1136,6 +1521,16 @@ function updateUI(dt) {
 	ui.showBtn.classList.toggle('on', se > 0.5);
 	ui.back.style.opacity = pe.toFixed(3);
 	ui.back.classList.toggle('on', pe > 0.5);
+	// lupa, pista de zoom y aviso de espalda sin foto
+	ui.zoomBtn.style.opacity = pe.toFixed(3);
+	ui.zoomBtn.classList.toggle('on', pe > 0.5);
+	ui.zoomBtn.classList.toggle('in', S.zoom > 1.01);
+	ui.zoomBtn.setAttribute('aria-label', S.zoom > 1.01 ? 'Alejar la prenda' : 'Acercar la prenda');
+	const since = S.sel ? S.t - (S.selAt || 0) : 99;
+	ui.zhint.style.opacity = (pe * smooth(0.9, 1.3, since) * (1 - smooth(4.5, 5.2, since)) * (S.zoom > 1.01 ? 0 : 1)).toFixed(3);
+	const showingBack = S.sel && !S.sel.backIsPhoto && Math.cos(S.spin.v) < -0.25;
+	S.backNoteE = damp(S.backNoteE || 0, showingBack ? 1 : 0, 8, dt);
+	ui.backNote.style.opacity = (pe * S.backNoteE).toFixed(3);
 	if (S.sizeNudge) {
 		S.sizeNudge = Math.max(0, S.sizeNudge - dt * 2.5);
 		$('sizes').style.transform = `translateX(${(Math.sin(S.sizeNudge * 30) * 6 * S.sizeNudge).toFixed(1)}px)`;
@@ -1236,8 +1631,19 @@ function updateScene(dt) {
 	if (S.sel) S.selPrev = S.sel;
 	if (!S.selTarget && S.sel && S.selP <= 0) S.sel = null;
 	if (!S.selTarget && prevP > 0 && S.selP <= 0) S.selPrev = null;
+	// zoom y paneo suaves
+	S.zoomV = damp(S.zoomV, S.zoom, 9, dt);
+	S.panV.x = damp(S.panV.x, S.pan.x, 9, dt);
+	S.panV.y = damp(S.panV.y, S.pan.y, 9, dt);
+	// inercia del giro: sigue y frena como una prenda real colgada
+	if (S.fling) {
+		S.spin.t += S.fling * dt;
+		S.fling *= Math.exp(-2.6 * dt);
+		S.lastDrag = S.t;
+		if (Math.abs(S.fling) < 0.05) S.fling = 0;
+	}
 	if (S.sel && S.selTarget) {
-		const auto = !VIDEO && !REDUCE && S.t - S.lastDrag > 1.6 && S.selP >= 1;
+		const auto = !VIDEO && !REDUCE && S.t - S.lastDrag > 1.6 && S.selP >= 1 && S.zoom <= 1.01;
 		if (auto) S.spin.t -= dt * 0.75;
 		if (!VIDEO && S.selP < 1 && S.t - S.lastDrag > 1) S.spin.t = damp(S.spin.t, 0, 3, dt);
 	}
@@ -1245,6 +1651,9 @@ function updateScene(dt) {
 	// luces
 	key.intensity = KEY_I * S.light;
 	rim.intensity = RIM_I * S.light;
+	rim2.intensity = RIM2_I * S.light;
+	side.intensity = SIDE_I * S.light;
+	backLight.intensity = BACK_I * S.light * (1 - 0.5 * ease(S.selP));
 	hemi.intensity = HEMI_I * (0.25 + 0.75 * S.light);
 	beam.material.uniforms.uO.value = 0.075 * S.light * (1 - 0.6 * ease(S.selP));
 }
@@ -1388,6 +1797,9 @@ const VIDEO_SECONDS = 17;
 const ready = (async () => {
 	const [tex] = await Promise.all([cementP, buildGarments()]);
 	applyCement(tex);
+	// el video espera las texturas completas; la página no: las va cambiando mientras ya se usa
+	if (VIDEO) await upgradeGarments();
+	else setTimeout(upgradeGarments, 200);
 	renderCart();
 	music.prefetch();
 	ui.loader.classList.add('out');
@@ -1413,13 +1825,35 @@ if (VIDEO) {
 			return S.t;
 		},
 		events: () => S.events,
+		// para revisar el zoom en capturas: HA.zoom(2.4, {x, y}) con x, y en -1..1 de la pantalla
+		zoom: (z, ndc) => setZoom(z, ndc),
+		open: (slug) => select(G.find((g) => g.slug === slug)),
 	};
 } else {
 	let last = performance.now();
+	// calidad automática: cada 2 s mira cuánto tarda un cuadro; si el equipo no alcanza 45 fps baja la
+	// resolución (hasta 1×), y si le sobra la sube otra vez. Así no se traba en celulares sencillos.
+	let qAcc = 0, qN = 0;
+	const adaptQuality = (raw) => {
+		qAcc += raw;
+		qN++;
+		if (qAcc < 2) return;
+		const ms = (qAcc / qN) * 1000;
+		qAcc = qN = 0;
+		const next = ms > 22 ? Math.max(1, dpr - 0.25) : ms < 13 ? Math.min(DPR_MAX, dpr + 0.25) : dpr;
+		if (next !== dpr) {
+			dpr = next;
+			renderer.setPixelRatio(dpr);
+		}
+	};
 	const loop = (now) => {
-		const dt = Math.min(0.05, (now - last) / 1000);
+		const raw = (now - last) / 1000;
+		const dt = Math.min(0.05, raw);
 		last = now;
-		if (G.length) step(dt);
+		if (G.length) {
+			step(dt);
+			if (raw < 0.5) adaptQuality(raw); // una pausa larga (cambio de pestaña) no cuenta
+		}
 		requestAnimationFrame(loop);
 	};
 	ready.then(() => requestAnimationFrame(loop));
